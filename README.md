@@ -46,7 +46,7 @@ map_generator/
 
 源码位于 `src/random_forest_sensing.cpp`。
 
-节点启动后会读取地图和障碍物参数，生成一次随机点云地图，然后按 `sensing/rate` 循环发布点云。目前实际发布路径在 `pubSensedPoints()` 中会直接发布全局地图并 `return`，所以局部感知地图分支不会执行。
+节点启动后会读取地图和障碍物参数，生成一次随机点云地图，然后按 `publish/rate` 循环发布点云。目前实际发布路径在 `pubSensedPoints()` 中会直接发布全局地图并 `return`，所以局部感知地图分支不会执行。
 
 ## 话题
 
@@ -68,33 +68,25 @@ map_generator/
 
 下面参数均由 `random_forest` 节点声明并读取。参数名中带 `/` 是 ROS 2 参数命名的一部分，不代表 YAML 层级一定存在。
 
-### 初始状态参数
-
-| 参数 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `init_state_x` | `double` | `0.0` | 读取到 `_init_x`，当前代码没有继续使用。 |
-| `init_state_y` | `double` | `0.0` | 读取到 `_init_y`，当前代码没有继续使用。 |
-
 ### 地图范围与分辨率参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `map/x_size` | `double` | `50.0` | 地图 x 方向尺寸，障碍物 x 坐标随机范围为 `[-x_size / 2, x_size / 2]`。 |
-| `map/y_size` | `double` | `50.0` | 地图 y 方向尺寸，障碍物 y 坐标随机范围为 `[-y_size / 2, y_size / 2]`。 |
-| `map/z_size` | `double` | `5.0` | 读取后赋给 `_z_limit`，当前生成逻辑没有用它裁剪点云高度。柱状障碍物高度主要由 `ObstacleShape/lower_hei` 和 `ObstacleShape/upper_hei` 控制，环形障碍物高度主要由 `ObstacleShape/z_l` 和 `ObstacleShape/z_h` 控制。 |
-| `map/obs_num` | `int` | `30` | 随机柱状障碍物数量。读取后会被限制为不超过 `map/x_size * 10`。 |
+| `map/x_length` | `double` | `50.0` | 地图 x 方向尺寸，障碍物 x 坐标随机范围为 `[-map/x_length / 2, map/x_length / 2]`。 |
+| `map/y_length` | `double` | `50.0` | 地图 y 方向尺寸，障碍物 y 坐标随机范围为 `[-map/y_length / 2, map/y_length / 2]`。 |
+| `map/cylinder_obstacle_count` | `int` | `30` | 随机柱状障碍物数量。读取后会被限制为不超过 `map/x_length * 10`。 |
 | `map/resolution` | `double` | `0.1` | 点云采样分辨率，也用于障碍物中心对齐到网格。数值越小，点云越密，生成和发布开销越高。 |
-| `map/circle_num` | `int` | `30` | 随机环形障碍物数量。 |
+| `map/ring_obstacle_count` | `int` | `30` | 随机环形障碍物数量。 |
 
 ### 柱状障碍物参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `ObstacleShape/lower_rad` | `double` | `0.3` | 柱状障碍物随机宽度下界。实际圆柱半径约为随机宽度乘随机缩放因子后的一半。 |
-| `ObstacleShape/upper_rad` | `double` | `0.8` | 柱状障碍物随机宽度上界。 |
-| `ObstacleShape/lower_hei` | `double` | `3.0` | 柱状障碍物随机高度下界。 |
-| `ObstacleShape/upper_hei` | `double` | `7.0` | 柱状障碍物随机高度上界。 |
-| `min_distance` | `double` | `1.0` | 柱状障碍物中心之间的最小水平距离。生成新柱状障碍物时，如果与已有柱状障碍物中心距离小于该值，会重新采样。 |
+| `obstacle_shape/cylinder_width_min` | `double` | `0.3` | 柱状障碍物随机宽度下界。实际圆柱半径约为随机宽度乘随机缩放因子后的一半。 |
+| `obstacle_shape/cylinder_width_max` | `double` | `0.8` | 柱状障碍物随机宽度上界。 |
+| `obstacle_shape/cylinder_height_min` | `double` | `3.0` | 柱状障碍物随机高度下界。 |
+| `obstacle_shape/cylinder_height_max` | `double` | `7.0` | 柱状障碍物随机高度上界。 |
+| `obstacle/min_center_distance` | `double` | `1.0` | 柱状障碍物中心之间的最小水平距离。生成新柱状障碍物时，如果与已有柱状障碍物中心距离小于该值，会重新采样。 |
 
 柱状障碍物生成时还会使用一个内部随机缩放因子 `0.5` 到 `1.5`，用于扰动柱体横向尺寸。这个缩放因子目前没有暴露为 ROS 2 参数。
 
@@ -102,21 +94,20 @@ map_generator/
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `ObstacleShape/radius_l` | `double` | `7.0` | 环形障碍物主半径随机下界。 |
-| `ObstacleShape/radius_h` | `double` | `7.0` | 环形障碍物主半径随机上界。 |
-| `ObstacleShape/z_l` | `double` | `7.0` | 环形障碍物中心 z 坐标随机下界。 |
-| `ObstacleShape/z_h` | `double` | `7.0` | 环形障碍物中心 z 坐标随机上界。 |
-| `ObstacleShape/theta` | `double` | `7.0` | 环形障碍物绕 z 轴旋转角随机范围，实际采样范围为 `[-theta, theta]`，单位为弧度。 |
-| `ObstacleShape/seed` | `int` | `-1` | 随机种子。取值大于等于 `0` 时使用固定种子，便于复现实验；取负数时使用 `std::random_device`，每次启动地图不同。 |
+| `obstacle_shape/ring_major_radius_min` | `double` | `7.0` | 环形障碍物主半径随机下界。 |
+| `obstacle_shape/ring_major_radius_max` | `double` | `7.0` | 环形障碍物主半径随机上界。 |
+| `obstacle_shape/ring_center_z_min` | `double` | `7.0` | 环形障碍物中心 z 坐标随机下界。 |
+| `obstacle_shape/ring_center_z_max` | `double` | `7.0` | 环形障碍物中心 z 坐标随机上界。 |
+| `obstacle_shape/ring_yaw_angle_limit` | `double` | `7.0` | 环形障碍物绕 z 轴旋转角随机范围，实际采样范围为 `[-ring_yaw_angle_limit, ring_yaw_angle_limit]`，单位为弧度。 |
+| `random_seed` | `int` | `-1` | 随机种子。取值大于等于 `0` 时使用固定种子，便于复现实验；取负数时使用 `std::random_device`，每次启动地图不同。 |
 
-注意：当前代码中环形障碍物第二个半径使用 `uniform_real_distribution<double>(radius_l_, 1.2)`。如果 `ObstacleShape/radius_l` 大于 `1.2`，这组范围的上下界会反向，行为依赖标准库实现，不建议这样配置。
+注意：当前代码中环形障碍物第二个半径使用 `uniform_real_distribution<double>(ring_major_radius_min, 1.2)`。如果 `obstacle_shape/ring_major_radius_min` 大于 `1.2`，这组范围的上下界会反向，行为依赖标准库实现，不建议这样配置。
 
 ### 感知发布参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `sensing/radius` | `double` | `10.0` | 局部感知半径。当前 `pubSensedPoints()` 在发布全局地图后提前 `return`，所以该参数当前不会影响 `/map_generator/global_cloud`。如果恢复局部地图分支，它会作为 KD-Tree 半径搜索范围。 |
-| `sensing/rate` | `double` | `10.0` | 主循环发布频率，单位 Hz。当前会影响 `/map_generator/global_cloud` 的发布频率。 |
+| `publish/rate` | `double` | `10.0` | 主循环发布频率，单位 Hz。当前会影响 `/map_generator/global_cloud` 的发布频率。 |
 
 ## 运行
 
@@ -138,7 +129,7 @@ ros2 launch planner_bringup random_forest_bspline_rebound_constraint_test.launch
 
 ```bash
 source install/setup.bash
-ros2 run map_generator random_forest --ros-args -p ObstacleShape/seed:=45
+ros2 run map_generator random_forest --ros-args -p random_seed:=45
 ```
 
 ## 构建
@@ -160,5 +151,4 @@ colcon build --symlink-install --packages-select map_generator
 ## 维护建议
 
 - 如果需要模拟真实局部感知，应移除或改造 `pubSensedPoints()` 中发布全局地图后的提前 `return`，并确认 `/map_generator/local_cloud` 的消费者和里程计话题 remap。
-- 如果希望地图高度严格受 `map/z_size` 约束，需要在生成柱状和环形障碍物时显式裁剪 z 范围。
-- 如果需要稳定复现实验，建议在 launch 文件中固定 `ObstacleShape/seed`，并同步记录地图尺寸、分辨率和障碍物数量参数。
+- 如果需要稳定复现实验，建议在 launch 文件中固定 `random_seed`，并同步记录地图尺寸、分辨率和障碍物数量参数。
