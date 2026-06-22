@@ -46,7 +46,7 @@ map_generator/
 
 源码位于 `src/random_forest_sensing.cpp`。
 
-节点启动后会读取地图和障碍物参数，生成一次随机点云地图，然后按 `publish/rate` 循环发布点云。目前实际发布路径在 `pubSensedPoints()` 中会直接发布全局地图并 `return`，所以局部感知地图分支不会执行。
+节点启动后会读取地图和障碍物参数，生成一次随机点云地图，然后按 `publish/rate` 循环发布点云。当前 `pubSensedPoints()` 只发布全局地图，不会根据里程计裁剪局部感知点云。
 
 ## 话题
 
@@ -55,14 +55,14 @@ map_generator/
 | 话题 | 类型 | 说明 |
 | --- | --- | --- |
 | `/map_generator/global_cloud` | `sensor_msgs/msg/PointCloud2` | 当前实际使用的全局随机点云地图，`frame_id` 为 `world`。 |
-| `/map_generator/local_cloud` | `sensor_msgs/msg/PointCloud2` | 局部感知点云发布口；当前代码在全局点云发布后提前 `return`，所以不会发布。 |
-| `/pcl_render_node/local_map` | `sensor_msgs/msg/PointCloud2` | 点击添加障碍物后的点云发布口；当前点击订阅未启用，所以不会发布。 |
+| `/map_generator/local_cloud` | `sensor_msgs/msg/PointCloud2` | 保留的局部感知点云发布口；当前代码只创建 publisher，没有发布路径。 |
+| `/pcl_render_node/local_map` | `sensor_msgs/msg/PointCloud2` | 点击添加障碍物后的点云发布口；当前 `/goal` 点击订阅被注释，没有触发路径。 |
 
 ### 订阅
 
 | 话题 | 类型 | 说明 |
 | --- | --- | --- |
-| `odometry` | `nav_msgs/msg/Odometry` | 里程计输入，用于局部感知分支的搜索中心；当前局部感知分支不会执行，所以不会影响 `/map_generator/global_cloud`。 |
+| `odometry` | `nav_msgs/msg/Odometry` | 保留的里程计输入；当前回调只缓存状态，不影响 `/map_generator/global_cloud`。 |
 
 ## ROS 2 参数
 
@@ -150,5 +150,5 @@ colcon build --symlink-install --packages-select map_generator
 
 ## 维护建议
 
-- 如果需要模拟真实局部感知，应移除或改造 `pubSensedPoints()` 中发布全局地图后的提前 `return`，并确认 `/map_generator/local_cloud` 的消费者和里程计话题 remap。
+- 如果需要模拟真实局部感知，应在 `pubSensedPoints()` 中补回基于里程计和 KD-tree 的局部点云裁剪发布逻辑，并确认 `/map_generator/local_cloud` 的消费者和里程计话题 remap。
 - 如果需要稳定复现实验，建议在 launch 文件中固定 `random_seed`，并同步记录地图尺寸、分辨率和障碍物数量参数。
