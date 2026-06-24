@@ -12,6 +12,7 @@
 #include <iostream>
 #include <Eigen/Eigen>
 #include <random>
+#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 
@@ -42,7 +43,10 @@ int cylinder_obstacle_count;
 double map_x_length, map_y_length;
 double map_min_x, map_max_x, map_min_y, map_max_y, cylinder_width_min, cylinder_width_max, cylinder_height_min, cylinder_height_max;
 double point_cloud_resolution, publish_rate_hz;
-double minimum_obstacle_center_distance;
+double minimum_cylinder_center_distance;
+double minimum_ring_center_distance;
+double minimum_cross_type_center_distance;
+int maximum_position_sample_attempt_count;
 
 bool map_is_ready = false;
 bool has_odometry = false;
@@ -60,6 +64,42 @@ pcl::PointCloud<pcl::PointXYZ> point_cloud_map;
 
 sensor_msgs::msg::PointCloud2 local_map_message;
 pcl::PointCloud<pcl::PointXYZ> clicked_obstacle_cloud;
+
+enum class ObstacleKind {
+  Cylinder,
+  Ring,
+};
+
+struct ObstacleCenterRecord {
+  Eigen::Vector2d position;
+  ObstacleKind kind;
+};
+
+double getMinimumCenterDistance(ObstacleKind candidate_kind, ObstacleKind existing_kind) {
+  if (candidate_kind != existing_kind) {
+    return minimum_cross_type_center_distance;
+  }
+
+  if (candidate_kind == ObstacleKind::Cylinder) {
+    return minimum_cylinder_center_distance;
+  }
+
+  return minimum_ring_center_distance;
+}
+
+bool violatesMinimumCenterDistance(const Eigen::Vector2d &candidate_position,
+                                   ObstacleKind candidate_kind,
+                                   const vector<ObstacleCenterRecord> &accepted_obstacle_centers) {
+  for (const auto &accepted_obstacle_center : accepted_obstacle_centers) {
+    const double required_distance =
+        getMinimumCenterDistance(candidate_kind, accepted_obstacle_center.kind);
+    if ((candidate_position - accepted_obstacle_center.position).norm() < required_distance) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 // 随机地图生成
 void RandomMapGenerate() {
@@ -159,7 +199,7 @@ void RandomMapGenerate() {
 void RandomMapGenerateCylinder() {
     pcl::PointXYZ random_point;
 
-  vector<Eigen::Vector2d> obstacle_center_positions;
+  vector<ObstacleCenterRecord> accepted_obstacle_centers;
 
   random_x_position_distribution = uniform_real_distribution<double>(map_min_x, map_max_x);
   random_y_position_distribution = uniform_real_distribution<double>(map_min_y, map_max_y);
@@ -174,6 +214,7 @@ void RandomMapGenerateCylinder() {
 
   // generate polar obs
   // 生成柱形
+  int cylinder_position_sample_attempt_count = 0;
   for (int i = 0; i < cylinder_obstacle_count && rclcpp::ok(); i++) {
     double x, y, cylinder_width_sample, cylinder_height_sample, width_scale;
     x = random_x_position_distribution(random_engine);
@@ -181,18 +222,23 @@ void RandomMapGenerateCylinder() {
     cylinder_width_sample = random_cylinder_width_distribution(random_engine);
     width_scale = random_cylinder_width_scale_distribution(random_engine);
 
-    bool should_resample_position = false;
-    for ( auto p : obstacle_center_positions )
-      if ( (Eigen::Vector2d(x,y) - p).norm() < minimum_obstacle_center_distance /*metres*/ )
-      {
-        i--;
-        should_resample_position = true;
+    const Eigen::Vector2d cylinder_center_position(x, y);
+    if (violatesMinimumCenterDistance(cylinder_center_position, ObstacleKind::Cylinder,
+                                      accepted_obstacle_centers)) {
+      cylinder_position_sample_attempt_count++;
+      if (cylinder_position_sample_attempt_count >= maximum_position_sample_attempt_count) {
+        RCLCPP_WARN(rclcpp::get_logger("RandomMapGenerateCylinder"),
+                    "Stop generating cylinder obstacles after %d failed position samples. "
+                    "The requested minimum center distance may be too large for the map size.",
+                    cylinder_position_sample_attempt_count);
         break;
       }
-    if ( should_resample_position ) continue;
+      i--;
+      continue;
+    }
 
-    obstacle_center_positions.push_back( Eigen::Vector2d(x,y) );
-
+    cylinder_position_sample_attempt_count = 0;
+    accepted_obstacle_centers.push_back({cylinder_center_position, ObstacleKind::Cylinder});
 
     x = floor(x / point_cloud_resolution) * point_cloud_resolution + point_cloud_resolution / 2.0;
     y = floor(y / point_cloud_resolution) * point_cloud_resolution + point_cloud_resolution / 2.0;
@@ -221,11 +267,30 @@ void RandomMapGenerateCylinder() {
 
   // generate circle obs
   // 生成圆形
+  int ring_position_sample_attempt_count = 0;
   for (int i = 0; i < ring_obstacle_count; ++i) {
     double x, y, z;
     x = random_x_position_distribution(random_engine);
     y = random_y_position_distribution(random_engine);
     z = random_ring_center_z_distribution(random_engine);
+
+    const Eigen::Vector2d ring_center_position(x, y);
+    if (violatesMinimumCenterDistance(ring_center_position, ObstacleKind::Ring,
+                                      accepted_obstacle_centers)) {
+      ring_position_sample_attempt_count++;
+      if (ring_position_sample_attempt_count >= maximum_position_sample_attempt_count) {
+        RCLCPP_WARN(rclcpp::get_logger("RandomMapGenerateCylinder"),
+                    "Stop generating ring obstacles after %d failed position samples. "
+                    "The requested minimum center distance may be too large for the map size.",
+                    ring_position_sample_attempt_count);
+        break;
+      }
+      i--;
+      continue;
+    }
+
+    ring_position_sample_attempt_count = 0;
+    accepted_obstacle_centers.push_back({ring_center_position, ObstacleKind::Ring});
 
     x = floor(x / point_cloud_resolution) * point_cloud_resolution + point_cloud_resolution / 2.0;
     y = floor(y / point_cloud_resolution) * point_cloud_resolution + point_cloud_resolution / 2.0;
@@ -384,7 +449,10 @@ int main(int argc, char **argv)
     node->declare_parameter("random_seed", -1);
 
     node->declare_parameter("publish/rate", 10.0);
-    node->declare_parameter("obstacle/min_center_distance", 1.0);
+    node->declare_parameter("obstacle/min_cylinder_center_distance", 1.0);
+    node->declare_parameter("obstacle/min_ring_center_distance", 1.0);
+    node->declare_parameter("obstacle/min_cross_type_center_distance", 1.0);
+    node->declare_parameter("obstacle/max_position_sample_attempt_count", 1000);
 
     node->get_parameter("map/x_length", map_x_length);
     node->get_parameter("map/y_length", map_y_length);
@@ -406,7 +474,14 @@ int main(int argc, char **argv)
     node->get_parameter("random_seed", configured_random_seed);
 
     node->get_parameter("publish/rate", publish_rate_hz);
-    node->get_parameter("obstacle/min_center_distance", minimum_obstacle_center_distance);
+    node->get_parameter("obstacle/min_cylinder_center_distance", minimum_cylinder_center_distance);
+    node->get_parameter("obstacle/min_ring_center_distance", minimum_ring_center_distance);
+    node->get_parameter("obstacle/min_cross_type_center_distance", minimum_cross_type_center_distance);
+    node->get_parameter("obstacle/max_position_sample_attempt_count", maximum_position_sample_attempt_count);
+
+    if (maximum_position_sample_attempt_count < 1) {
+      maximum_position_sample_attempt_count = 1;
+    }
 
     // 地图边界和障碍物的设置
     map_min_x = -map_x_length / 2.0;

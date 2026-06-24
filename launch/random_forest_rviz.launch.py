@@ -11,6 +11,12 @@ def generate_launch_description():
         executable='random_forest',
         name='random_forest',
         output='screen',
+        parameters=[{
+            'obstacle/min_cylinder_center_distance': 1.0,
+            'obstacle/min_ring_center_distance': 1.0,
+            'obstacle/min_cross_type_center_distance': 1.0,
+            'obstacle/max_position_sample_attempt_count': 1000,
+        }],
     )
 
     rviz_config_path = os.path.join(

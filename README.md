@@ -22,6 +22,8 @@ https://github.com/ZJU-FAST-Lab/ego-planner-swarm
 
 - `map_generator/launch/random_forest_rviz.launch.py` 启动 `random_forest` 和 RViz，用于单独查看随机点云地图。
 - `planner_bringup/launch/random_forest_bspline_rebound_constraint_test.launch.py` 启动 `map_generator/random_forest`，并将 `/map_generator/global_cloud` 接入 `bspline_opt/rebound_collision_constraints_test_node` 的 `grid_map/cloud`，用于回弹约束测试。
+- `planner_bringup/launch/random_forest_bspline_rebound_optimization_test.launch.py` 启动圆环 random forest 地图，并将 `/map_generator/global_cloud` 接入 `bspline_opt/rebound_optimization_test_node` 的 `grid_map/cloud`，用于完整回弹优化流程测试。
+- `planner/plan_manage/launch/` 下的旧 XML launch 仍保留 random forest 入口，用于旧仿真链路和 swarm 场景配置。
 
 因此如果还需要随机森林环境或 B 样条回弹约束测试，不要直接删除该包。
 
@@ -78,6 +80,17 @@ map_generator/
 | `map/resolution` | `double` | `0.1` | 点云采样分辨率，也用于障碍物中心对齐到网格。数值越小，点云越密，生成和发布开销越高。 |
 | `map/ring_obstacle_count` | `int` | `30` | 随机环形障碍物数量。 |
 
+### 障碍物中心间距参数
+
+| 参数 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `obstacle/min_cylinder_center_distance` | `double` | `1.0` | 柱状障碍物之间的最小水平中心距。 |
+| `obstacle/min_ring_center_distance` | `double` | `1.0` | 环形障碍物之间的最小水平中心距。 |
+| `obstacle/min_cross_type_center_distance` | `double` | `1.0` | 柱状障碍物和环形障碍物之间的最小水平中心距。 |
+| `obstacle/max_position_sample_attempt_count` | `int` | `1000` | 单个障碍物中心连续重采样失败的最大次数。达到上限后停止继续生成该类障碍物，并打印 warning，避免地图尺寸和最小中心距组合不可满足时无限重采样。 |
+
+柱状障碍物和环形障碍物都会写入同一个中心记录表，后续障碍物采样时会和已接受的所有中心比较。这些参数只比较障碍物中心点的 `x/y` 平面距离，不会按圆柱半径、圆环主半径或中心 `z` 坐标计算几何外轮廓间隙。
+
 ### 柱状障碍物参数
 
 | 参数 | 类型 | 默认值 | 说明 |
@@ -86,7 +99,6 @@ map_generator/
 | `obstacle_shape/cylinder_width_max` | `double` | `0.8` | 柱状障碍物随机宽度上界。 |
 | `obstacle_shape/cylinder_height_min` | `double` | `3.0` | 柱状障碍物随机高度下界。 |
 | `obstacle_shape/cylinder_height_max` | `double` | `7.0` | 柱状障碍物随机高度上界。 |
-| `obstacle/min_center_distance` | `double` | `1.0` | 柱状障碍物中心之间的最小水平距离。生成新柱状障碍物时，如果与已有柱状障碍物中心距离小于该值，会重新采样。 |
 
 柱状障碍物生成时还会使用一个内部随机缩放因子 `0.5` 到 `1.5`，用于扰动柱体横向尺寸。这个缩放因子目前没有暴露为 ROS 2 参数。
 
@@ -123,6 +135,13 @@ ros2 launch map_generator random_forest_rviz.launch.py
 ```bash
 source install/setup.bash
 ros2 launch planner_bringup random_forest_bspline_rebound_constraint_test.launch.py
+```
+
+启动 B 样条回弹优化随机森林测试：
+
+```bash
+source install/setup.bash
+ros2 launch planner_bringup random_forest_bspline_rebound_optimization_test.launch.py
 ```
 
 直接运行节点并指定固定随机种子：
