@@ -29,7 +29,7 @@ find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 
 # set(PCL_DIR "/usr/local/share/pcl-1.14")
-find_package(PCL REQUIRED)
+find_package(PCL REQUIRED COMPONENTS common kdtree)
 find_package(pcl_conversions REQUIRED)
 find_package(nav_msgs REQUIRED)
 
