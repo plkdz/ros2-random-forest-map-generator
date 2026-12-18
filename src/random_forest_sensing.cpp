@@ -511,6 +511,11 @@ int main(int argc, char **argv)
         loop_rate.sleep();
     }
 
+    // 全局通信句柄要在节点销毁前释放，避免进程退出时再访问已析构的 DDS 资源。
+    odometry_subscription.reset();
+    clicked_map_publisher.reset();
+    global_map_publisher.reset();
+    local_map_publisher.reset();
     rclcpp::shutdown();
     return 0;
 }
