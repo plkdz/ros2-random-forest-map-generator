@@ -2,30 +2,25 @@
 
 作者：plkdz
 
-`map_generator` 是 UAV 仿真链路中的随机点云地图生成包。当前包只安装一个 C++ 节点 `random_forest`，用于生成由随机柱状障碍物和环形障碍物组成的 PCL 点云地图，并以 ROS 2 `sensor_msgs::msg::PointCloud2` 话题发布。
+`random_forest` 生成随机圆柱和圆环。还可以按需添加固定高度的地板和天花板。
+节点在 `/map_generator/global_cloud` 发布整张地图，坐标系为 `world`。
 
 ## 来源与许可证
 
-本包基于 ZJU-FAST-Lab/ego-planner-swarm 中的 `src/uav_simulator/map_generator` 整理和 ROS 2 迁移而来：
+本包由 [ZJU-FAST-Lab/ego-planner-swarm][upstream] 中的
+`src/uav_simulator/map_generator` 整理并迁移到 ROS 2。
 
-```text
-https://github.com/ZJU-FAST-Lab/ego-planner-swarm
-```
+[upstream]: https://github.com/ZJU-FAST-Lab/ego-planner-swarm
 
 原项目按 GPLv3 发布。本包作为其派生版本继续按 `GPL-3.0-only` 发布。
 
 当前 ROS 2 迁移、文档整理和后续维护作者：plkdz。
 
-## 当前用途
+## 查看地图
 
-当前仓库中，`map_generator` 主要用于提供随机森林测试地图：
-
-- `map_generator/launch/random_forest_rviz.launch.py` 启动 `random_forest` 和 RViz，用于单独查看随机点云地图。
-- `planner_bringup/launch/random_forest_bspline_rebound_constraint_test.launch.py` 启动 `map_generator/random_forest`，并将 `/map_generator/global_cloud` 接入 `bspline_opt/rebound_collision_constraints_test_node` 的 `grid_map/cloud`，用于回弹约束测试。
-- `planner_bringup/launch/random_forest_bspline_rebound_optimization_test.launch.py` 启动圆环 random forest 地图，并将 `/map_generator/global_cloud` 接入 `bspline_opt/rebound_optimization_test_node` 的 `grid_map/cloud`，用于完整回弹优化流程测试。
-- `planner/plan_manage/launch/` 下的旧 XML launch 仍保留 random forest 入口，用于旧仿真链路和 swarm 场景配置。
-
-因此如果还需要随机森林环境或 B 样条回弹约束测试，不要直接删除该包。
+用 `random_forest_rviz.launch.py` 启动生成器和 RViz。只需要点云时，
+单独启动 `random_forest` 即可。启动命令见[运行](#运行)，
+两个水平面的设置见[虚拟地板和天花板](#虚拟地板和天花板)。
 
 ## 目录结构
 
@@ -37,6 +32,8 @@ map_generator/
 │   └── random_forest_rviz.launch.py
 ├── src/
 │   └── random_forest_sensing.cpp
+├── test/
+│   └── check_virtual_planes.py
 ├── CMakeLists.txt
 ├── package.xml
 └── README.md
@@ -48,23 +45,25 @@ map_generator/
 
 源码位于 `src/random_forest_sensing.cpp`。
 
-节点启动后会读取地图和障碍物参数，生成一次随机点云地图，然后按 `publish/rate` 循环发布点云。当前 `pubSensedPoints()` 只发布全局地图，不会根据里程计裁剪局部感知点云。
+节点启动时生成一次全局地图，转换为 `sensor_msgs/msg/PointCloud2` 后按
+`publish/rate` 重复发布。飞机移动时，地图的位置和范围保持不变。
 
 ## 话题
 
 ### 发布
 
-| 话题 | 类型 | 说明 |
-| --- | --- | --- |
-| `/map_generator/global_cloud` | `sensor_msgs/msg/PointCloud2` | 当前实际使用的全局随机点云地图，`frame_id` 为 `world`。 |
-| `/map_generator/local_cloud` | `sensor_msgs/msg/PointCloud2` | 保留的局部感知点云发布口；当前代码只创建 publisher，没有发布路径。 |
-| `/pcl_render_node/local_map` | `sensor_msgs/msg/PointCloud2` | 点击添加障碍物后的点云发布口；当前 `/goal` 点击订阅被注释，没有触发路径。 |
+以下话题的消息类型均为 `sensor_msgs/msg/PointCloud2`。
+
+| 话题 | 说明 |
+| --- | --- |
+| `/map_generator/global_cloud` | 全局点云，`frame_id` 为 `world` |
+| `/map_generator/local_cloud` | 预留的局部点云发布口，未发布数据 |
+| `/pcl_render_node/local_map` | 点击添加障碍物的发布口，默认未启用点击订阅 |
 
 ### 订阅
 
-| 话题 | 类型 | 说明 |
-| --- | --- | --- |
-| `odometry` | `nav_msgs/msg/Odometry` | 保留的里程计输入；当前回调只缓存状态，不影响 `/map_generator/global_cloud`。 |
+`odometry` 接收 `nav_msgs/msg/Odometry`。节点只缓存里程计数据，
+不会根据飞机位置裁剪全局点云。
 
 ## ROS 2 参数
 
@@ -74,33 +73,56 @@ map_generator/
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `map/x_length` | `double` | `50.0` | 地图 x 方向尺寸，障碍物 x 坐标随机范围为 `[-map/x_length / 2, map/x_length / 2]`。 |
-| `map/y_length` | `double` | `50.0` | 地图 y 方向尺寸，障碍物 y 坐标随机范围为 `[-map/y_length / 2, map/y_length / 2]`。 |
-| `map/cylinder_obstacle_count` | `int` | `30` | 随机柱状障碍物数量。读取后会被限制为不超过 `map/x_length * 10`。 |
-| `map/resolution` | `double` | `0.1` | 点云采样分辨率，也用于障碍物中心对齐到网格。数值越小，点云越密，生成和发布开销越高。 |
-| `map/ring_obstacle_count` | `int` | `30` | 随机环形障碍物数量。 |
+| `map/x_length` | `double` | `50.0` | 地图沿 X 轴的全长 (m) |
+| `map/y_length` | `double` | `50.0` | 地图沿 Y 轴的全长 (m) |
+| `map/cylinder_obstacle_count` | `int` | `30` | 随机圆柱数，上限为 `map/x_length * 10` |
+| `map/resolution` | `double` | `0.1` | 点云采样分辨率 (m) |
+| `map/ring_obstacle_count` | `int` | `30` | 随机圆环数 |
+
+地图以世界原点为中心。障碍物中心的 X、Y 坐标在各轴半长范围内随机采样，再对齐到网格。
+减小 `map/resolution` 会增加点数和每帧数据量。
+
+### 虚拟地板和天花板
+
+两个平面可以单独开启，默认都关闭。修改参数后需重启节点。两面同时开启时，
+地板必须低于天花板，否则节点报错退出。
+
+| 参数 | 类型 | 作用 |
+| --- | --- | --- |
+| `map/use_virtual_floor` | `bool` | 向全局点云添加地板 |
+| `map/virtual_floor_height` | `double` | 地板在 `world` 系的 Z 坐标 (m) |
+| `map/use_virtual_ceiling` | `bool` | 向全局点云添加天花板 |
+| `map/virtual_ceiling_height` | `double` | 天花板在 `world` 系的 Z 坐标 (m) |
+
+平面覆盖 `map/x_length` 和 `map/y_length` 指定的范围。每个方向等分后取格心，
+点间距不超过 `map/resolution`，Z 坐标直接取设定高度。固定随机种子后，
+开关平面不会改变圆柱和圆环的位置。
+
+两个平面只提供障碍点。对点云做膨胀时，平面之间的可用净空会缩小。
+仿真器的物理碰撞边界由仿真器自己设置。
 
 ### 障碍物中心间距参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `obstacle/min_cylinder_center_distance` | `double` | `1.0` | 柱状障碍物之间的最小水平中心距。 |
-| `obstacle/min_ring_center_distance` | `double` | `1.0` | 环形障碍物之间的最小水平中心距。 |
-| `obstacle/min_cross_type_center_distance` | `double` | `1.0` | 柱状障碍物和环形障碍物之间的最小水平中心距。 |
-| `obstacle/max_position_sample_attempt_count` | `int` | `1000` | 单个障碍物中心连续重采样失败的最大次数。达到上限后停止继续生成该类障碍物，并打印 warning，避免地图尺寸和最小中心距组合不可满足时无限重采样。 |
+| `obstacle/min_cylinder_center_distance` | `double` | `1.0` | 圆柱之间的最小中心距 (m) |
+| `obstacle/min_ring_center_distance` | `double` | `1.0` | 圆环之间的最小中心距 (m) |
+| `obstacle/min_cross_type_center_distance` | `double` | `1.0` | 异类最小中心距 (m) |
+| `obstacle/max_position_sample_attempt_count` | `int` | `1000` | 连续采样失败次数上限 |
 
-柱状障碍物和环形障碍物都会写入同一个中心记录表，后续障碍物采样时会和已接受的所有中心比较。这些参数只比较障碍物中心点的 `x/y` 平面距离，不会按圆柱半径、圆环主半径或中心 `z` 坐标计算几何外轮廓间隙。
+对每个候选中心，节点计算它与所有已接受中心的水平距离。该距离不计入半径和高度差。
+达到连续采样失败次数上限后，节点发出告警，停止生成该类障碍物。
 
 ### 柱状障碍物参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `obstacle_shape/cylinder_width_min` | `double` | `0.3` | 柱状障碍物随机宽度下界。实际圆柱半径约为随机宽度乘随机缩放因子后的一半。 |
+| `obstacle_shape/cylinder_width_min` | `double` | `0.3` | 柱状障碍物随机宽度下界。 |
 | `obstacle_shape/cylinder_width_max` | `double` | `0.8` | 柱状障碍物随机宽度上界。 |
 | `obstacle_shape/cylinder_height_min` | `double` | `3.0` | 柱状障碍物随机高度下界。 |
 | `obstacle_shape/cylinder_height_max` | `double` | `7.0` | 柱状障碍物随机高度上界。 |
 
-柱状障碍物生成时还会使用一个内部随机缩放因子 `0.5` 到 `1.5`，用于扰动柱体横向尺寸。这个缩放因子目前没有暴露为 ROS 2 参数。
+圆柱半径为随机宽度乘缩放因子后的一半。缩放因子在 `0.5` 到 `1.5` 之间随机取值。
 
 ### 环形障碍物参数
 
@@ -110,64 +132,53 @@ map_generator/
 | `obstacle_shape/ring_major_radius_max` | `double` | `7.0` | 环形障碍物主半径随机上界。 |
 | `obstacle_shape/ring_center_z_min` | `double` | `7.0` | 环形障碍物中心 z 坐标随机下界。 |
 | `obstacle_shape/ring_center_z_max` | `double` | `7.0` | 环形障碍物中心 z 坐标随机上界。 |
-| `obstacle_shape/ring_yaw_angle_limit` | `double` | `7.0` | 环形障碍物绕 z 轴旋转角随机范围，实际采样范围为 `[-ring_yaw_angle_limit, ring_yaw_angle_limit]`，单位为弧度。 |
-| `random_seed` | `int` | `-1` | 随机种子。取值大于等于 `0` 时使用固定种子，便于复现实验；取负数时使用 `std::random_device`，每次启动地图不同。 |
+| `obstacle_shape/ring_yaw_angle_limit` | `double` | `7.0` | 绕 Z 轴转角上限 (rad) |
+| `random_seed` | `int` | `-1` | 非负时使用固定种子，负数时使用 `std::random_device` |
 
-注意：当前代码中环形障碍物第二个半径使用 `uniform_real_distribution<double>(ring_major_radius_min, 1.2)`。如果 `obstacle_shape/ring_major_radius_min` 大于 `1.2`，这组范围的上下界会反向，行为依赖标准库实现，不建议这样配置。
+绕 Z 轴的旋转角在正负 `obstacle_shape/ring_yaw_angle_limit` 之间随机采样。
+圆环的第二个半径以 `obstacle_shape/ring_major_radius_min` 为下界，
+以 `1.2` 为上界。下界超过上界时随机分布无效。
 
 ### 感知发布参数
 
 | 参数 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `publish/rate` | `double` | `10.0` | 主循环发布频率，单位 Hz。当前会影响 `/map_generator/global_cloud` 的发布频率。 |
+| `publish/rate` | `double` | `10.0` | 全局点云发布频率 (Hz) |
 
 ## 运行
 
-单独启动随机地图和 RViz：
+用包内的启动文件查看随机地图和 RViz。
 
 ```bash
 source install/setup.bash
 ros2 launch map_generator random_forest_rviz.launch.py
 ```
 
-启动 B 样条回弹约束随机森林测试：
+单独运行节点时，可用固定种子和两个平面生成可复现的地图。
 
 ```bash
 source install/setup.bash
-ros2 launch planner_bringup random_forest_bspline_rebound_constraint_test.launch.py
-```
-
-启动 B 样条回弹优化随机森林测试：
-
-```bash
-source install/setup.bash
-ros2 launch planner_bringup random_forest_bspline_rebound_optimization_test.launch.py
-```
-
-直接运行节点并指定固定随机种子：
-
-```bash
-source install/setup.bash
-ros2 run map_generator random_forest --ros-args -p random_seed:=45
+ros2 run map_generator random_forest --ros-args \
+  -p random_seed:=45 -p obstacle_shape/ring_major_radius_min:=1.0 \
+  -p map/use_virtual_floor:=true -p map/virtual_floor_height:=0.0 \
+  -p map/use_virtual_ceiling:=true -p map/virtual_ceiling_height:=3.0
 ```
 
 ## 构建
 
-仓库编译请参考根目录 `.vscode/tasks.json`，等价命令为：
-
-```bash
-source /opt/ros/humble/setup.bash
-colcon build --symlink-install --parallel-workers 6 --event-handlers console_direct+ --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-```
-
-只构建该包可以使用：
+在工作区根目录单独编译本包。
 
 ```bash
 source /opt/ros/humble/setup.bash
 colcon build --symlink-install --packages-select map_generator
 ```
 
-## 维护建议
+## 虚拟平面复测
 
-- 如果需要模拟真实局部感知，应在 `pubSensedPoints()` 中补回基于里程计和 KD-tree 的局部点云裁剪发布逻辑，并确认 `/map_generator/local_cloud` 的消费者和里程计话题 remap。
-- 如果需要稳定复现实验，建议在 launch 文件中固定 `random_seed`，并同步记录地图尺寸、分辨率和障碍物数量参数。
+在工作区根目录运行。脚本使用独立话题，检查四种开关组合、非默认高度、
+等高报错和原有圆环的位置。
+
+```bash
+source install/setup.bash
+python3 src/uav_simulator/map_generator/test/check_virtual_planes.py
+```
